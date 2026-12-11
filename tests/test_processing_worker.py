@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.repositories.supabase_repository import ClaimedDocument, StoredChunk
+from app.repositories.supabase_repository import ClaimedDocument, SourceFileMissingError, StoredChunk
 from app.services.chunker import DocumentFileError, FileErrorReason
 from app.services.processing_worker import ProcessingWorker
 
@@ -18,6 +18,7 @@ class FakeRepository:
         self.failed: dict[str, str] = {}
         self.claim_error: Exception | None = None
         self.complete_error: Exception | None = None
+        self.missing_files: set[str] = set()
 
     def claim_next_document(self):
         if self.claim_error:
@@ -25,6 +26,8 @@ class FakeRepository:
         return self.queue.pop(0) if self.queue else None
 
     def download_pdf(self, storage_path, target):
+        if storage_path in self.missing_files:
+            raise SourceFileMissingError()
         target.write(PDF_BYTES)
 
     def complete_document(self, document_id, attempt, chunks):
@@ -102,6 +105,18 @@ def test_file_errors_are_stored_with_their_reason():
     worker.process_pending()
 
     assert repository.failed == {"scan": "no_text", "long": "too_many_pages"}
+
+
+def test_a_pdf_missing_from_storage_is_a_file_error_and_the_queue_continues():
+    repository = FakeRepository([doc("gone"), doc("good")])
+    repository.missing_files.add(doc("gone").storage_path)
+    worker, processor = make_worker(repository, {"good": CHUNKS})
+
+    worker.process_pending()
+
+    assert repository.failed == {"gone": "file_missing"}
+    assert set(repository.completed) == {"good"}
+    assert processor.seen_bytes == [PDF_BYTES]  # the missing one never reached the processor
 
 
 def test_any_other_failure_is_temporary_and_the_queue_continues():

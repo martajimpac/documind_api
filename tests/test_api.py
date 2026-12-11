@@ -161,6 +161,16 @@ def test_retry_needs_a_session_and_a_valid_id(make_client):
     assert repository.retry_calls == []
 
 
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"])
+def test_the_service_publishes_no_api_documentation(path):
+    from app.main import app
+
+    # Without the `with` block the lifespan does not run: no Supabase or model needed.
+    response = TestClient(app).get(path)
+
+    assert response.status_code == 404
+
+
 def test_random_document_ids_are_passed_as_text(make_client):
     repository = FakeRepository()
     client, _ = make_client(repository)

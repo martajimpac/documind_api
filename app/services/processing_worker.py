@@ -12,10 +12,16 @@ import threading
 from pathlib import Path
 from typing import Protocol
 
-from app.repositories.supabase_repository import ClaimedDocument, ProcessingRepository, StoredChunk
+from app.repositories.supabase_repository import (
+    ClaimedDocument,
+    ProcessingRepository,
+    SourceFileMissingError,
+    StoredChunk,
+)
 from app.services.chunker import DocumentFileError
 
 TEMPORARY_ERROR = "temporary"
+FILE_MISSING_ERROR = "file_missing"
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +86,9 @@ class ProcessingWorker:
         except DocumentFileError as e:
             logger.info("Document %s cannot be processed: %s", document.id, e.reason.value)
             self._fail(document, e.reason.value)
+        except SourceFileMissingError:
+            logger.info("Document %s cannot be processed: %s", document.id, FILE_MISSING_ERROR)
+            self._fail(document, FILE_MISSING_ERROR)
         except Exception:
             # Never log the document text or credentials, only the failure.
             logger.exception("Document %s failed", document.id)

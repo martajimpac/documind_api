@@ -16,6 +16,23 @@ from app.core.config import STORAGE_BUCKET
 TIMEOUT = httpx.Timeout(30.0, read=120.0)
 
 
+class SourceFileMissingError(Exception):
+    """The source's PDF is no longer in Storage: retrying would fail again (SPEC RF-06)."""
+
+
+def _is_missing_object(response: httpx.Response) -> bool:
+    # Storage answers a missing object with 404, or with 400 and the real status in the body.
+    if response.status_code == 404:
+        return True
+    if response.status_code != 400:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and (str(body.get("statusCode")) == "404" or body.get("error") == "not_found")
+
+
 @dataclass(frozen=True)
 class ClaimedDocument:
     id: str
@@ -71,7 +88,12 @@ class SupabaseRepository:
         )
 
     def download_pdf(self, storage_path: str, target: BinaryIO) -> None:
+        """Raises SourceFileMissingError when the object does not exist."""
         with self._client.stream("GET", f"/storage/v1/object/{STORAGE_BUCKET}/{storage_path}") as response:
+            if response.status_code in (400, 404):
+                response.read()
+                if _is_missing_object(response):
+                    raise SourceFileMissingError()
             response.raise_for_status()
             for block in response.iter_bytes(64 * 1024):
                 target.write(block)

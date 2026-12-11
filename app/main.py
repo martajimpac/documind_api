@@ -41,5 +41,7 @@ async def lifespan(app: FastAPI):
         repository.close()
 
 
-app = FastAPI(title="DocuMind backend", lifespan=lifespan)
+# No interactive docs or OpenAPI description: the app does not need them and they would
+# publish the API surface (SPEC RF-08, CA-15).
+app = FastAPI(title="DocuMind backend", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(processing.router)
