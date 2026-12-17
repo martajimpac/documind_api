@@ -1,0 +1,19 @@
+# Render Blueprint for the DocuMind backend (Free plan: 512 MB RAM, 0.1 CPU).
+# Secrets are never stored here: sync: false makes Render ask for them when the
+# Blueprint is created, and they stay only in the Render dashboard.
+services:
+  - type: web
+    name: documind-backend
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Render sets PORT; the Dockerfile's runtime stage (the last one) listens on it.
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
