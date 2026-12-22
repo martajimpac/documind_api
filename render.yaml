@@ -17,3 +17,6 @@ services:
         sync: false
       - key: SUPABASE_SECRET_KEY
         sync: false
+      # Groq Console > API Keys (free plan). Optional at startup; without it chat answers fail with llm_error.
+      - key: GROQ_API_KEY
+        sync: false
