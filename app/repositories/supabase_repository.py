@@ -49,6 +49,61 @@ class StoredChunk:
     embedding: Sequence[float]
 
 
+@dataclass(frozen=True)
+class NotebookStatus:
+    ready: int
+    in_progress: int
+    failed: int
+
+
+@dataclass(frozen=True)
+class RetrievedChunk:
+    chunk_id: int
+    document_id: str
+    file_name: str
+    page_number: int
+    content: str
+    similarity: float
+
+
+@dataclass(frozen=True)
+class StoredExchange:
+    id: str
+    kind: str
+    answer: str | None
+    citations: list[dict]
+    skipped_sources: int
+
+
+class ChatRepository(Protocol):
+    def find_exchange(self, request_id: str, user_id: str) -> StoredExchange | None: ...
+    def get_chat_notebook_status(self, user_id: str, notebook_id: str) -> NotebookStatus | None: ...
+    def match_chunks(
+        self, user_id: str, notebook_id: str, embedding: Sequence[float], limit: int
+    ) -> list[RetrievedChunk]: ...
+    def record_exchange(
+        self,
+        request_id: str,
+        user_id: str,
+        notebook_id: str,
+        question: str,
+        kind: str,
+        answer: str | None,
+        citations: list[dict],
+        skipped_sources: int,
+    ) -> StoredExchange | None: ...
+
+
+def _exchange(row: dict) -> StoredExchange:
+    return StoredExchange(
+        id=row["id"],
+        kind=row["kind"],
+        answer=row["answer"],
+        citations=row["citations"],
+        skipped_sources=row["skipped_sources"],
+    )
+
+
 class ProcessingRepository(Protocol):
     def claim_next_document(self) -> ClaimedDocument | None: ...
     def download_pdf(self, storage_path: str, target: BinaryIO) -> None: ...
@@ -129,3 +184,65 @@ class SupabaseRepository:
     def request_retry(self, document_id: str, user_id: str) -> str:
         return str(self._rpc("request_document_retry", {"p_document_id": document_id, "p_user_id": user_id}))
 
+    # --- Chat (feature rag-chat). Every function checks the user id itself in SQL. ---
+
+    def get_chat_notebook_status(self, user_id: str, notebook_id: str) -> NotebookStatus | None:
+        rows = self._rpc("chat_notebook_status", {"p_user_id": user_id, "p_notebook_id": notebook_id})
+        if not rows:
+            return None
+        row = rows[0]
+        return NotebookStatus(ready=row["ready"], in_progress=row["in_progress"], failed=row["failed"])
+
+    def match_chunks(
+        self, user_id: str, notebook_id: str, embedding: Sequence[float], limit: int
+    ) -> list[RetrievedChunk]:
+        rows = self._rpc(
+            "match_notebook_chunks",
+            {
+                "p_user_id": user_id,
+                "p_notebook_id": notebook_id,
+                "p_embedding": _vector_literal(embedding),
+                "p_limit": limit,
+            },
+        )
+        return [
+            RetrievedChunk(
+                chunk_id=r["chunk_id"],
+                document_id=r["document_id"],
+                file_name=r["file_name"],
+                page_number=r["page_number"],
+                content=r["content"],
+                similarity=float(r["similarity"]),
+            )
+            for r in rows
+        ]
+
+    def record_exchange(
+        self,
+        request_id: str,
+        user_id: str,
+        notebook_id: str,
+        question: str,
+        kind: str,
+        answer: str | None,
+        citations: list[dict],
+        skipped_sources: int,
+    ) -> StoredExchange | None:
+        rows = self._rpc(
+            "record_chat_exchange",
+            {
+                "p_id": request_id,
+                "p_user_id": user_id,
+                "p_notebook_id": notebook_id,
+                "p_question": question,
+                "p_kind": kind,
+                "p_answer": answer,
+                "p_citations": citations,
+                "p_skipped_sources": skipped_sources,
+            },
+        )
+        return _exchange(rows[0]) if rows else None
+
+    def find_exchange(self, request_id: str, user_id: str) -> StoredExchange | None:
+        rows = self._rpc("find_chat_exchange", {"p_id": request_id, "p_user_id": user_id})
+        return _exchange(rows[0]) if rows else None

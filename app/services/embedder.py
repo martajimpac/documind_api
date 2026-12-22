@@ -7,6 +7,7 @@ instead of `tokenizers`, no onnxruntime memory arena, one thread and `malloc_tri
 from __future__ import annotations
 
 import ctypes
+import threading
 from pathlib import Path
 from typing import Callable
 
@@ -63,6 +64,7 @@ class Embedder:
         import onnxruntime as ort
 
         self._trim = make_trim()
+        self._lock = threading.Lock()
         self.tokenizer = tokenizer or Tokenizer(model_dir)
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
@@ -75,7 +77,14 @@ class Embedder:
         self._trim()
 
     def embed(self, texts: list[str]) -> np.ndarray:
-        """Returns one 384-dimensional vector per text, with the model's mean pooling."""
+        """Returns one 384-dimensional vector per text, with the model's mean pooling.
+
+        One inference at a time: the embedder is shared by the worker and the chat, and the
+        memory peak was measured with a single inference (PLAN decision 12)."""
+        with self._lock:
+            return self._embed(texts)
+
+    def _embed(self, texts: list[str]) -> np.ndarray:
         rows = self.tokenizer.to_model_ids(texts)
         width = max(len(r) for r in rows)
         input_ids = np.full((len(rows), width), PAD_ID, dtype=np.int64)
